@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "midea-mcp"
+version = "0.2.0"
+description = "A safety-first MCP server for Midea air conditioners."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "MIT" }
+authors = [{ name = "midea-mcp contributors" }]
+dependencies = [
+  "cryptography>=45,<47",
+  "mcp>=1.27,<2",
+  "midea-local==6.11.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.4,<9",
+  "pytest-asyncio>=1.1,<2",
+  "ruff>=0.12,<0.14",
+]
+
+[project.scripts]
+midea-mcp = "midea_mcp.cli:main"
+midea-mcp-server = "midea_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/midea_mcp"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "RUF"]
