@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 from uuid import uuid4
 
+from .device_log import DeviceEventLog
 from .errors import DeviceNotFoundError, ProviderUnavailableError, ValidationError
 from .importers import merge_credential_candidates
 from .models import (
@@ -24,6 +26,8 @@ from .providers.lan import LanProvider
 from .registry import DeviceRegistry
 from .secrets import SecretStore
 
+_LOGGER = logging.getLogger(__name__)
+
 
 class DeviceOrchestrator:
     """MVP application service exposed by both CLI and MCP tools."""
@@ -34,11 +38,13 @@ class DeviceOrchestrator:
         secret_store: SecretStore,
         lan: LanProvider,
         cloud: CloudProvider,
+        device_log: DeviceEventLog | None = None,
     ) -> None:
         self.registry = registry
         self.secret_store = secret_store
         self.lan = lan
         self.cloud = cloud
+        self.device_log = device_log
 
     def list_devices(self) -> list[dict[str, Any]]:
         """List logical ACs without refreshing or exposing credentials."""
@@ -47,6 +53,24 @@ class DeviceOrchestrator:
     def get_device(self, device_id: str) -> dict[str, Any]:
         """Return one logical AC and its cached state/capabilities."""
         return self.registry.get(device_id).to_dict()
+
+    def get_device_log(
+        self,
+        *,
+        limit: int = 50,
+        device_id: str | None = None,
+        event_type: str | None = None,
+        field: str | None = None,
+    ) -> dict[str, Any]:
+        """Return newest audit/state events with optional filters."""
+        if self.device_log is None:
+            return {"count": 0, "events": []}
+        return self.device_log.read(
+            limit=limit,
+            device_id=device_id,
+            event_type=event_type,
+            field=field,
+        )
 
     async def discover_lan_devices(self, target: str | None = None) -> dict[str, Any]:
         """Scan LAN identities and reconcile them with cloud identities by fingerprint."""
@@ -124,33 +148,47 @@ class DeviceOrchestrator:
             device = self.registry.get(device_id)
             desired = self._validate_desired_state(device, changes)
         except (DeviceNotFoundError, ValidationError) as exc:
-            return CommandReceipt(
+            receipt = CommandReceipt(
                 request_id=request_id,
                 status=CommandStatus.REJECTED,
                 provider=None,
                 requested=dict(changes) if isinstance(changes, dict) else {},
                 delivery="not_attempted",
                 error=str(exc),
-            ).to_dict()
+            )
+            return self._finish_receipt(device_id, receipt)
 
         try:
             provider_name, provider, binding = self._select_provider(device)
         except ProviderUnavailableError as exc:
-            return CommandReceipt(
+            receipt = CommandReceipt(
                 request_id=request_id,
                 status=CommandStatus.NOT_DELIVERED,
                 provider=None,
                 requested=desired.to_dict(),
                 delivery="not_attempted",
                 error=str(exc),
-            ).to_dict()
+            )
+            return self._finish_receipt(device_id, receipt)
 
-        receipt = await provider.apply_desired_state(binding, desired, request_id)
+        try:
+            receipt = await provider.apply_desired_state(binding, desired, request_id)
+        except Exception as exc:
+            # A provider contract violation must not erase the audit trail or
+            # trigger another write. Conservatively treat delivery as unknown.
+            receipt = CommandReceipt(
+                request_id=request_id,
+                status=CommandStatus.DELIVERY_UNKNOWN,
+                provider=provider_name,
+                requested=desired.to_dict(),
+                delivery="unknown",
+                error=type(exc).__name__,
+            )
         if receipt.status not in {
             CommandStatus.ACCEPTED,
             CommandStatus.DELIVERY_UNKNOWN,
         }:
-            return receipt.to_dict()
+            return self._finish_receipt(device.id, receipt)
 
         # This is read-only reconciliation. DELIVERY_UNKNOWN never flows to a
         # second write or a different provider.
@@ -159,9 +197,8 @@ class DeviceOrchestrator:
         except Exception as exc:
             receipt.verification = "read_failed"
             receipt.error = receipt.error or type(exc).__name__
-            return receipt.to_dict()
+            return self._finish_receipt(device.id, receipt)
 
-        self._cache_state(device, observed, provider_name)
         receipt.observed = observed.to_dict()
         receipt.observed_at = observed.observed_at
         if self._matches(desired, observed) and self._preserves_unspecified_fields(
@@ -173,7 +210,18 @@ class DeviceOrchestrator:
             receipt.verification = "matched"
         else:
             receipt.verification = "mismatched"
-        return receipt.to_dict()
+        self._cache_state(
+            device,
+            observed,
+            provider_name,
+            attribution=(
+                "midea_mcp_write"
+                if receipt.status == CommandStatus.VERIFIED
+                else "midea_mcp_request_observation"
+            ),
+            request_id=request_id,
+        )
+        return self._finish_receipt(device.id, receipt)
 
     async def diagnose_device(self, device_id: str) -> dict[str, Any]:
         """Report identity/route health and probe the preferred route read-only."""
@@ -400,7 +448,19 @@ class DeviceOrchestrator:
         device: Device,
         state: ACState,
         provider_name: ProviderName,
+        *,
+        attribution: str = "external_unknown",
+        request_id: str | None = None,
     ) -> None:
+        before = device.state
+        self._log_state_changes(
+            device.id,
+            before,
+            state,
+            provider_name,
+            attribution=attribution,
+            request_id=request_id,
+        )
         device.state = state
         DeviceRegistry.set_route_status(
             device,
@@ -408,6 +468,92 @@ class DeviceOrchestrator:
             RouteStatus.READY,
         )
         self.registry.update(device)
+
+    def _finish_receipt(
+        self,
+        device_id: str,
+        receipt: CommandReceipt,
+    ) -> dict[str, Any]:
+        result = receipt.to_dict()
+        self._append_event(
+            {
+                "event_type": "command_result",
+                "device_id": device_id,
+                "request_id": receipt.request_id,
+                "requested": receipt.requested,
+                "provider": receipt.provider.value if receipt.provider else None,
+                "status": receipt.status.value,
+                "delivery": receipt.delivery,
+                "verification": receipt.verification,
+                "before": receipt.before,
+                "observed": receipt.observed,
+                "observed_at": receipt.observed_at,
+                "error": receipt.error,
+            }
+        )
+        return result
+
+    def _log_state_changes(
+        self,
+        device_id: str,
+        before: ACState,
+        after: ACState,
+        provider_name: ProviderName,
+        *,
+        attribution: str,
+        request_id: str | None,
+    ) -> None:
+        tracked = (
+            "power",
+            "mode",
+            "target_temperature",
+            "current_temperature",
+            "online",
+        )
+        before_values = {field: getattr(before, field) for field in tracked}
+        after_values = {field: getattr(after, field) for field in tracked}
+        if before.observed_at is None:
+            self._append_event(
+                {
+                    "event_type": "state_snapshot",
+                    "device_id": device_id,
+                    "state": after_values,
+                    "observed_via": provider_name.value,
+                    "attribution": attribution,
+                    "request_id": request_id,
+                }
+            )
+            return
+
+        groups = (
+            ("state_change", ("power", "mode", "target_temperature")),
+            ("sensor_change", ("current_temperature",)),
+            ("availability_change", ("online",)),
+        )
+        for event_type, fields in groups:
+            changed = [field for field in fields if before_values[field] != after_values[field]]
+            if not changed:
+                continue
+            self._append_event(
+                {
+                    "event_type": event_type,
+                    "device_id": device_id,
+                    "changed_fields": changed,
+                    "before": {field: before_values[field] for field in fields},
+                    "after": {field: after_values[field] for field in fields},
+                    "observed_via": provider_name.value,
+                    "attribution": attribution,
+                    "request_id": request_id,
+                }
+            )
+
+    def _append_event(self, event: dict[str, Any]) -> None:
+        if self.device_log is None:
+            return
+        try:
+            self.device_log.append(event)
+        except OSError as exc:
+            _LOGGER.warning("Device event log append failed: %s", type(exc).__name__)
 
     async def _read_after_write(
         self,

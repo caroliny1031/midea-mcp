@@ -43,3 +43,8 @@ class Settings:
     def master_key_path(self) -> Path:
         """Local AES master key path."""
         return self.data_dir / "master.key"
+
+    @property
+    def device_log_path(self) -> Path:
+        """Append-only device event log path."""
+        return self.data_dir / "device-log.jsonl"

@@ -1,14 +1,42 @@
 # midea-mcp
 
 面向美的空调的本地单用户 MCP Server。MVP 使用 Python 3.12、MCP Python
-SDK `>=1.27,<2` 和 stdio，公开六个工具：
+SDK `>=1.27,<2` 和 stdio，公开七个工具：
 
 - `list_devices`
 - `get_device`
+- `get_device_log`
 - `refresh_device`
 - `set_device_state`
 - `discover_lan_devices`
 - `diagnose_device`
+
+## 设备状态日志
+
+所有 `set_device_state` 调用都会写入 `data/device-log.jsonl`，包括请求字段、
+Provider、五种写入状态、核验结果和失败原因。每次真实设备状态读取都会与上一份
+持久化快照比较，并分别记录：
+
+- `state_change`：开关、模式、设定温度；
+- `sensor_change`：室内温度；
+- `availability_change`：在线状态；
+- `state_snapshot`：首次读取时建立的基线。
+
+每条记录同时包含 UTC 和北京时间。通过 midea-mcp 写入后的读回带有同一个
+`request_id`；其他入口造成的变化标记为 `external_unknown`。`observed_via=cloud`
+只表示变化是通过云端读取发现的，不能证明操作来自美居 App。
+
+读取最近日志：
+
+```text
+get_device_log(limit=50)
+get_device_log(limit=50, field="mode")
+get_device_log(limit=50, event_type="state_change")
+```
+
+可过滤字段为 `power`、`mode`、`target_temperature`、`current_temperature` 和
+`online`，`limit` 范围为 1–500。日志只在真实状态读取发生时发现外部变化；
+midea-mcp 本身不会后台轮询设备。
 
 ## 安全与一致性保证
 

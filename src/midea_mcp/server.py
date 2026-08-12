@@ -1,4 +1,4 @@
-"""stdio MCP server exposing exactly the six MVP tools."""
+"""stdio MCP server exposing the AC control and audit tools."""
 
 from __future__ import annotations
 
@@ -57,6 +57,32 @@ def get_device(device_id: str) -> dict[str, Any]:
         return _runtime().orchestrator.get_device(device_id)
     except MideaMcpError as exc:
         return {"error": str(exc), "device_id": device_id}
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    )
+)
+def get_device_log(
+    limit: int = 50,
+    device_id: str | None = None,
+    event_type: str | None = None,
+    field: str | None = None,
+) -> dict[str, Any]:
+    """Read recent command and state events, newest first; limit is 1 to 500."""
+    try:
+        return _runtime().orchestrator.get_device_log(
+            limit=limit,
+            device_id=device_id,
+            event_type=event_type,
+            field=field,
+        )
+    except ValueError as exc:
+        return {"error": str(exc), "count": 0, "events": []}
 
 
 @mcp.tool(
@@ -135,4 +161,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
