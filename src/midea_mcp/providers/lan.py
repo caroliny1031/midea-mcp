@@ -171,6 +171,15 @@ class LanProvider:
 
     @staticmethod
     def _send_one_desired_state(device: Any, desired: DesiredACState) -> None:
+        if desired.aux_heat is not None:
+            device.set_attribute("aux_heating", desired.aux_heat)
+            if (
+                desired.power is None
+                and desired.mode is None
+                and desired.target_temperature is None
+            ):
+                return
+
         if desired.power is False:
             device.set_attribute("power", False)
             return
@@ -241,12 +250,15 @@ class LanProvider:
         power = bool(values.get("power")) if values.get("power") is not None else None
         raw_mode = values.get("mode")
         mode = "off" if power is False else _RAW_TO_MODE.get(raw_mode)
+        aux_heat_raw = values.get("aux_heating")
+        aux_heat = bool(aux_heat_raw) if aux_heat_raw is not None else None
         return ACState(
             online=True,
             power=power,
             mode=mode,
             target_temperature=_to_float(values.get("target_temperature")),
             current_temperature=_to_float(values.get("indoor_temperature")),
+            aux_heat=aux_heat,
             source=ProviderName.LAN,
             observed_at=utc_now(),
         )

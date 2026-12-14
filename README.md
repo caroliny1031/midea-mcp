@@ -154,13 +154,16 @@ $env:MIDEA_CLOUD_NAME = "美的美居"
   "changes": {
     "power": true,
     "mode": "cool",
-    "target_temperature": 26
+    "target_temperature": 26,
+    "aux_heat": false
   }
 }
 ```
 
 模式为 `off / auto / cool / dry / heat / fan_only`，目标温度默认限制
-为 17–30°C，步长 0.5°C。`power=false` 不能与模式或温度同时提交。
+为 17–30°C，步长 0.5°C。`aux_heat` 控制 PTC 电辅热（也接受 `ptc`
+别名），通常在 `heat` 模式下使用。`power=false` 不能与模式、温度或
+电辅热同时提交。
 
 ## 当前不做
 

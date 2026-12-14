@@ -100,6 +100,7 @@ class ACState:
     mode: str | None = None
     target_temperature: float | None = None
     current_temperature: float | None = None
+    aux_heat: bool | None = None
     source: ProviderName | None = None
     observed_at: str | None = None
 
@@ -177,7 +178,10 @@ class Device:
                 )
                 for route in data.get("routes", [])
             ],
-            capabilities=data.get("capabilities") or default_ac_capabilities(),
+            capabilities={
+                **default_ac_capabilities(),
+                **(data.get("capabilities") or {}),
+            },
             state=ACState.from_dict(data.get("state") or {}),
             created_at=data.get("created_at", utc_now()),
             updated_at=data.get("updated_at", utc_now()),
@@ -191,6 +195,7 @@ class DesiredACState:
     power: bool | None = None
     mode: str | None = None
     target_temperature: float | None = None
+    aux_heat: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return only explicitly requested fields."""
@@ -265,5 +270,11 @@ def default_ac_capabilities() -> dict[str, Any]:
             "unit": "°C",
             "readable": True,
             "writable": False,
+        },
+        "aux_heat": {
+            "type": "boolean",
+            "readable": True,
+            "writable": True,
+            "description": "Electric auxiliary heat (PTC/电辅热).",
         },
     }

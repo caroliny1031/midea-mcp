@@ -28,6 +28,7 @@ class FakeMeijuCloud:
             "temperature": 25,
             "small_temperature": 0.5,
             "indoor_temperature": 27,
+            "ptc": "on",
         }
         self.control_response = (
             {"message": "ok"} if control_response is None else control_response
@@ -85,6 +86,7 @@ async def test_cloud_read_normalizes_ac_state(tmp_path, monkeypatch):
     assert state.mode == "cool"
     assert state.target_temperature == 25.5
     assert state.current_temperature == 27.0
+    assert state.aux_heat is True
 
 
 @pytest.mark.asyncio
@@ -111,6 +113,27 @@ async def test_cloud_temperature_write_carries_current_context(tmp_path, monkeyp
         "small_temperature": 0.5,
     }
     assert payload["command"]["status"]["temperature"] == 25
+
+
+@pytest.mark.asyncio
+async def test_cloud_aux_heat_write_uses_ptc_field(tmp_path, monkeypatch):
+    fake = FakeMeijuCloud()
+    provider = _provider(tmp_path, monkeypatch, fake)
+
+    receipt = await provider.apply_desired_state(
+        _binding(),
+        DesiredACState(power=True, mode="heat", aux_heat=True),
+        "request-id",
+    )
+
+    assert receipt.status == CommandStatus.ACCEPTED
+    endpoint, payload = fake.calls[1]
+    assert endpoint.endswith("/lua/control")
+    assert payload["command"]["control"] == {
+        "power": "on",
+        "mode": "heat",
+        "ptc": "on",
+    }
 
 
 @pytest.mark.asyncio

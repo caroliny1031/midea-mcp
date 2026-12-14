@@ -348,7 +348,7 @@ class DeviceOrchestrator:
     ) -> DesiredACState:
         if not isinstance(changes, dict) or not changes:
             raise ValidationError("changes must be a non-empty object")
-        allowed = {"power", "mode", "target_temperature"}
+        allowed = {"power", "mode", "target_temperature", "aux_heat"}
         unknown = sorted(set(changes) - allowed)
         if unknown:
             raise ValidationError(f"Unsupported AC fields: {', '.join(unknown)}")
@@ -356,6 +356,9 @@ class DeviceOrchestrator:
         power = changes.get("power")
         if "power" in changes and not isinstance(power, bool):
             raise ValidationError("power must be a boolean")
+        aux_heat = changes.get("aux_heat")
+        if "aux_heat" in changes and not isinstance(aux_heat, bool):
+            raise ValidationError("aux_heat must be a boolean")
         mode = changes.get("mode")
         if mode is not None:
             if not isinstance(mode, str):
@@ -386,14 +389,18 @@ class DeviceOrchestrator:
                 raise ValidationError("mode=off conflicts with power=true")
             power = False
             mode = None
-        if power is False and (mode is not None or temperature is not None):
+        if power is False and (
+            mode is not None or temperature is not None or aux_heat is not None
+        ):
             raise ValidationError(
-                "power=false cannot be combined with mode or target_temperature"
+                "power=false cannot be combined with mode, target_temperature, "
+                "or aux_heat"
             )
         return DesiredACState(
             power=power,
             mode=mode,
             target_temperature=temperature,
+            aux_heat=aux_heat,
         )
 
     @staticmethod
@@ -407,6 +414,8 @@ class DeviceOrchestrator:
                 return False
             if abs(observed.target_temperature - desired.target_temperature) > 0.25:
                 return False
+        if desired.aux_heat is not None and observed.aux_heat != desired.aux_heat:
+            return False
         return True
 
     @staticmethod
@@ -440,6 +449,9 @@ class DeviceOrchestrator:
                 )
                 > 0.25
             ):
+                return False
+        if desired.aux_heat is None:
+            if before_state.aux_heat != observed.aux_heat:
                 return False
         return True
 
@@ -508,6 +520,7 @@ class DeviceOrchestrator:
             "mode",
             "target_temperature",
             "current_temperature",
+            "aux_heat",
             "online",
         )
         before_values = {field: getattr(before, field) for field in tracked}
@@ -526,7 +539,7 @@ class DeviceOrchestrator:
             return
 
         groups = (
-            ("state_change", ("power", "mode", "target_temperature")),
+            ("state_change", ("power", "mode", "target_temperature", "aux_heat")),
             ("sensor_change", ("current_temperature",)),
             ("availability_change", ("online",)),
         )

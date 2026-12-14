@@ -311,6 +311,8 @@ class CloudProvider:
             fraction = desired.target_temperature - whole
             control["temperature"] = whole
             control["small_temperature"] = 0.5 if fraction >= 0.25 else 0.0
+        if desired.aux_heat is not None:
+            control["ptc"] = "on" if desired.aux_heat else "off"
         if not control:
             raise ProviderUnavailableError("No cloud-writable desired state")
         return control
@@ -334,6 +336,7 @@ class CloudProvider:
             mode=mode,
             target_temperature=target,
             current_temperature=current,
+            aux_heat=_to_bool(raw.get("ptc")),
             source=ProviderName.CLOUD,
             observed_at=utc_now(),
         )

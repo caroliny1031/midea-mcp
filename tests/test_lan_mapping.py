@@ -19,6 +19,7 @@ def test_normalizes_ac_state_without_exposing_protocol_fields():
         "mode": "cool",
         "target_temperature": 26.0,
         "current_temperature": 27.5,
+        "aux_heat": None,
         "source": "lan",
         "observed_at": state.observed_at,
     }
