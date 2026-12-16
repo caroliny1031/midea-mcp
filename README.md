@@ -17,7 +17,7 @@ SDK `>=1.27,<2` 和 stdio，公开七个工具：
 Provider、五种写入状态、核验结果和失败原因。每次真实设备状态读取都会与上一份
 持久化快照比较，并分别记录：
 
-- `state_change`：开关、模式、设定温度；
+- `state_change`：开关、模式、设定温度、电辅热和新风开关；
 - `sensor_change`：室内温度；
 - `availability_change`：在线状态；
 - `state_snapshot`：首次读取时建立的基线。
@@ -50,7 +50,8 @@ midea-mcp 本身不会后台轮询设备。
 - Token/Key 使用 AES-256-GCM 加密落盘；日志和工具响应不返回明文凭证或原始 SN。
 - 路由选择为“可用 LAN 优先；没有可用 LAN binding 时使用 Cloud”。一旦开始写入，
   本次请求就锁定 Provider。
-- Cloud 支持空调状态读取及开关、模式、目标温度写入，并使用云端状态读回核验。
+- Cloud 支持开关、模式、目标温度，以及兼容机型的电辅热和新风开关。
+  写入后会读回状态。`verified` 表示核验通过，`accepted` 表示指令已受理，效果尚未确认。
 
 ## 安装
 
@@ -146,24 +147,51 @@ $env:MIDEA_CLOUD_NAME = "美的美居"
 
 ## 控制参数
 
-`set_device_state` 只接受：
+先调用 `list_devices()` 获取设备的内部 `id`，再用 `get_device(device_id="<id>")`
+查询状态。`state_source` 为 `lan` 或 `cloud` 时表示本次读取成功。若返回
+`cache`，看到的是上次保存的状态。需要明确知道刷新是否成功时，可调用 `refresh_device`。
+
+### 制热、电辅热与关机
+
+例如，调用 `set_device_state` 开启制热并设为 24°C。将 `device_id` 替换为上面的 `id`。
 
 ```json
 {
   "device_id": "midea-mcp-internal-uuid",
   "changes": {
     "power": true,
-    "mode": "cool",
-    "target_temperature": 26,
-    "aux_heat": false
+    "mode": "heat",
+    "target_temperature": 24
   }
 }
 ```
 
-模式为 `off / auto / cool / dry / heat / fan_only`，目标温度默认限制
-为 17–30°C，步长 0.5°C。`aux_heat` 控制 PTC 电辅热（也接受 `ptc`
-别名），通常在 `heat` 模式下使用。`power=false` 不能与模式、温度或
-电辅热同时提交。
+以下每行都是一次调用的 `changes` 内容。制热由 `mode` 控制，`aux_heat` 只控制
+PTC 电辅热。关闭电辅热后，空调仍可继续制热。
+
+| 操作 | `changes` |
+| --- | --- |
+| 开启制热（热风）并打开电辅热 | `{"mode":"heat","aux_heat":true}` |
+| 制热时打开电辅热 | `{"aux_heat":true}` |
+| 只关电辅热 | `{"aux_heat":false}` |
+| 停止制热，切换到室内送风 | `{"mode":"fan_only"}` |
+| 关闭空调 | `{"power":false}` |
+| 开启制冷并设为 26°C | `{"mode":"cool","target_temperature":26}` |
+| 开启新风 | `{"fresh_air":true}` |
+| 关闭新风 | `{"fresh_air":false}` |
+
+可选模式为 `off / auto / cool / dry / heat / fan_only`。默认目标温度范围为
+17–30°C，步长 0.5°C。`aux_heat` 也接受 `ptc` 和 `electric_heat` 别名。
+关机时单独发送 `power=false` 或 `mode="off"`。
+
+### 新风与室内送风
+
+`fan_only` 用于室内空气循环。要引入室外空气，请在支持新风的机型上单独发送
+`fresh_air`，同一次请求不能包含开关机、模式、温度或电辅热参数。
+
+新风目前仅支持 Cloud 路由。调用 `get_device` 后查看 `state.fresh_air`，
+`true` 表示开启，`false` 表示关闭。字段缺失表示状态未知。写入前若无法读到
+新风开关状态，服务会停止本次操作。若读到有效的新风风速，开关时会沿用该值。
 
 ## 当前不做
 
