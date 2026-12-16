@@ -348,6 +348,10 @@ class DeviceOrchestrator:
     ) -> DesiredACState:
         if not isinstance(changes, dict) or not changes:
             raise ValidationError("changes must be a non-empty object")
+        if "fresh_air" in changes:
+            if len(changes) != 1 or not isinstance(changes["fresh_air"], bool):
+                raise ValidationError("Send fresh_air alone as a boolean")
+            return DesiredACState(fresh_air=changes["fresh_air"])
         allowed = {"power", "mode", "target_temperature", "aux_heat"}
         unknown = sorted(set(changes) - allowed)
         if unknown:
@@ -405,6 +409,8 @@ class DeviceOrchestrator:
 
     @staticmethod
     def _matches(desired: DesiredACState, observed: ACState) -> bool:
+        if desired.fresh_air is not None:
+            return observed.fresh_air is desired.fresh_air
         if desired.power is not None and observed.power != desired.power:
             return False
         if desired.mode is not None and observed.mode != desired.mode:
@@ -473,6 +479,10 @@ class DeviceOrchestrator:
             attribution=attribution,
             request_id=request_id,
         )
+        if state.fresh_air is not None and provider_name == ProviderName.CLOUD:
+            device.capabilities["fresh_air"] = {
+                "type": "boolean", "readable": True, "writable": True,
+            }
         device.state = state
         DeviceRegistry.set_route_status(
             device,
@@ -521,6 +531,7 @@ class DeviceOrchestrator:
             "target_temperature",
             "current_temperature",
             "aux_heat",
+            "fresh_air",
             "online",
         )
         before_values = {field: getattr(before, field) for field in tracked}
@@ -539,7 +550,7 @@ class DeviceOrchestrator:
             return
 
         groups = (
-            ("state_change", ("power", "mode", "target_temperature", "aux_heat")),
+            ("state_change", ("power", "mode", "target_temperature", "aux_heat", "fresh_air")),
             ("sensor_change", ("current_temperature",)),
             ("availability_change", ("online",)),
         )

@@ -101,12 +101,15 @@ class ACState:
     target_temperature: float | None = None
     current_temperature: float | None = None
     aux_heat: bool | None = None
+    fresh_air: bool | None = None
     source: ProviderName | None = None
     observed_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize normalized state."""
         result = asdict(self)
+        if self.fresh_air is None:
+            result.pop("fresh_air")
         if self.source is not None:
             result["source"] = self.source.value
         return result
@@ -196,6 +199,7 @@ class DesiredACState:
     mode: str | None = None
     target_temperature: float | None = None
     aux_heat: bool | None = None
+    fresh_air: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return only explicitly requested fields."""

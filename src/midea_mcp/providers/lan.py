@@ -126,6 +126,8 @@ class LanProvider:
         # default and unintentionally change power/mode/temperature.
         try:
             device.refresh_status(True)
+            if desired.fresh_air is not None:
+                raise ProviderUnavailableError("Fresh air requires cloud")
             before = self._normalize_state(device.attributes).to_dict()
         except Exception as exc:
             device.close_socket()

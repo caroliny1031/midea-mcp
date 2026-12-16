@@ -63,6 +63,9 @@ class ACChanges(BaseModel):
         default=None,
         description="Target temperature in °C, 17-30, 0.5 °C steps.",
     )
+    fresh_air: bool | None = Field(
+        default=None, strict=True, description="新风开关 (cloud). Send alone."
+    )
     aux_heat: bool | None = Field(
         default=None,
         validation_alias=AliasChoices("aux_heat", "ptc", "electric_heat"),
@@ -86,7 +89,7 @@ mcp = FastMCP(
     instructions=(
         "Control registered Midea air conditioners. Always call list_devices or "
         "get_device before writing. set_device_state accepts power, mode, "
-        "target_temperature, and aux_heat (PTC/电辅热). Supported modes are off, "
+        "target_temperature, aux_heat (PTC/电辅热), or fresh_air (新风, alone). Supported modes are off, "
         "auto, cool, dry, heat (制热), and fan_only. A delivery_unknown result is "
         "not safe to retry."
     ),
@@ -196,7 +199,7 @@ async def set_device_state(
 ) -> dict[str, Any]:
     """Set AC desired state once; mode=heat selects 制热, aux_heat toggles 电辅热.
 
-    Never retry an uncertain LAN write via Cloud.
+    Use fresh_air alone to toggle 新风. Never retry an uncertain LAN write via Cloud.
     """
     if isinstance(changes, dict):
         changes = ACChanges.model_validate(changes)

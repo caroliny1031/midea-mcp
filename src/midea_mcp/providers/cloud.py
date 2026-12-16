@@ -190,8 +190,15 @@ class CloudProvider:
         try:
             self._validate_binding(binding)
             async with self._authenticated() as cloud:
-                before = await self._read_snapshot(cloud, binding)
+                before = await self._read_snapshot(
+                    cloud, binding, include_fresh=desired.fresh_air is not None,
+                )
                 control = self._build_control(desired, before.state)
+                if desired.fresh_air is not None:
+                    before.raw["fresh_air"] = "on" if before.state.fresh_air else "off"
+                    speed = before.raw.get("fresh_air_fan_speed")
+                    if isinstance(speed, int) and 0 < speed <= 100:
+                        control["fresh_air_fan_speed"] = speed
                 payload = {
                     "applianceCode": str(binding.provider_device_id),
                     "command": {
@@ -252,6 +259,7 @@ class CloudProvider:
         self,
         cloud: Any,
         binding: DeviceBinding,
+        *, include_fresh: bool = True,
     ) -> _CloudSnapshot:
         payload = {
             "applianceCode": str(binding.provider_device_id),
@@ -264,8 +272,26 @@ class CloudProvider:
         )
         if not isinstance(response, dict) or not response:
             raise ProviderUnavailableError("Cloud state read returned no data")
+        if not include_fresh:
+            return _CloudSnapshot(state=self._normalize_state(response), raw=dict(response))
+        # Some models report intake only on a dedicated query.
+        fresh = None
+        try:
+            extra = await self._api_request(
+                cloud, "/mjl/v1/device/status/lua/get",
+                {**payload, "command": {"query": {"query_type": "fresh_air"}}},
+            )
+            if isinstance(extra, dict) and extra.get("fresh_air") in ("on", "off"):
+                fresh = extra["fresh_air"]
+        except Exception:
+            # Keep ordinary AC reads usable if this optional query fails.
+            pass
+        state = self._normalize_state(response)
+        state.fresh_air = _to_bool(fresh)
+        if fresh is not None and "fresh_air_fan_speed" in extra:
+            response = {**response, "fresh_air_fan_speed": extra["fresh_air_fan_speed"]}
         return _CloudSnapshot(
-            state=self._normalize_state(response),
+            state=state,
             raw=dict(response),
         )
 
@@ -294,6 +320,10 @@ class CloudProvider:
         desired: DesiredACState,
         before: ACState,
     ) -> dict[str, Any]:
+        if desired.fresh_air is not None:
+            if before.fresh_air is None:
+                raise ProviderUnavailableError("Fresh air state unavailable")
+            return {"fresh_air": "on" if desired.fresh_air else "off"}
         control: dict[str, Any] = {}
         if desired.power is not None:
             control["power"] = "on" if desired.power else "off"
